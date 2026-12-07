@@ -9052,8 +9052,8 @@ ${completePhotoThumbsHtml(item)}
         const photoRowsHtml = hasPhotos ? `
                 <tr class="photo-tr"><td class="label" colspan="4" style="text-align:left;">첨부 사진 (${photoIds.length}장)</td></tr>
                 <tr class="photo-tr"><td colspan="4" style="padding:calc(8px * var(--print-scale));">
-                    <div id="photo-box" class="photo-box photo-n${photoIds.length}">
-                        ${photoIds.map((fid, i) => `<figure><div class="pf"><img id="pp-${i}" src="${photoLoadingSrc}" alt="첨부 사진 ${i + 1}"></div><figcaption>사진 ${i + 1}</figcaption></figure>`).join('')}
+                    <div id="photo-box" class="photo-box">
+                        ${photoIds.map((fid, i) => `<figure data-i="${i}"><img id="pp-${i}" src="${photoLoadingSrc}" alt="첨부 사진 ${i + 1}"><figcaption>사진 ${i + 1}</figcaption></figure>`).join('')}
                     </div>
                 </td></tr>` : '';
         const w = window.open('', '_blank', 'width=900,height=1100');
@@ -9080,12 +9080,11 @@ ${completePhotoThumbsHtml(item)}
             #size-label { font-size: 13px; color:#555; width: 44px; text-align:center; display:inline-block; }
             tr { break-inside: avoid; }
             #sec-proposal { break-inside: avoid; }
-            .photo-box { display:flex; flex-wrap:wrap; gap:8px; }
-            .photo-box figure { margin:0; flex:0 0 calc((100% - 8px) / 2); }
-            .photo-box.photo-n3 figure { flex:0 0 calc((100% - 16px) / 3); }
-            .photo-box.photo-n4 { width:78%; margin:0 auto; }
-            .pf { position:relative; width:100%; aspect-ratio:4 / 3; background:#f4f4f4; border:1px solid #888; box-sizing:border-box; }
-            .pf img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; display:block; }
+            /* 사진 배치: 가로/세로를 읽어 같은 방향끼리 줄을 만들고, 줄마다 높이를 맞춤(비율 유지, 자르지 않음) — fitPhotos()가 크기를 계산 */
+            .photo-box { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
+            .photo-row { display:flex; justify-content:center; gap:8px; }
+            .photo-box figure { margin:0; }
+            .photo-box img { display:block; border:1px solid #888; box-sizing:border-box; background:#f4f4f4; width:200px; height:150px; }
             .photo-box figcaption { font-size: calc(11px * var(--print-scale)); text-align:center; color:#444; margin-top:3px; }
             @media screen { #sec-proposal.split { margin-top:26px; padding-top:12px; border-top:2px dashed #9aa5b1; position:relative; }
                 #sec-proposal.split::before { content:'▼ 다음 장 (수리 품의서)'; position:absolute; top:-11px; left:0; background:#fff; padding:0 8px; font-size:11px; color:#78909c; } }
@@ -9151,7 +9150,8 @@ ${completePhotoThumbsHtml(item)}
                         }
                         if (window.fitPhotos) window.fitPhotos();
                     };
-                    // 사진 크기를 A4 한 장(요청서 장)에 맞춤: 실제 인쇄 폭(A4 - 여백)으로 잠깐 맞춰 높이를 재서 넘치면 사진 폭을 줄임
+                    // 사진 배치: 가로/세로를 읽어 같은 방향끼리 줄로 묶고, 줄마다 높이를 맞춤(비율 유지·자르지 않음).
+                    // 실제 인쇄 폭(A4 - 여백)으로 맞춰 요청서 장에 남는 높이를 재고, 그 안에서 사진 면적이 가장 큰 줄 나누기를 고름.
                     window.fitPhotos = function() {
                         var box = document.getElementById('photo-box'), sr = document.getElementById('sec-request');
                         if (!box || !sr || !isOn('chk-photo') || !isOn('chk-request')) return;
@@ -9160,21 +9160,97 @@ ${completePhotoThumbsHtml(item)}
                         for (var i = 0; i < hidden.length; i++) { oldDisp.push(hidden[i].style.display); hidden[i].style.display = 'none'; }
                         body.style.cssText = (oldStyle || '') + ';width:702px;margin:8px;padding:8px;box-sizing:border-box;';
                         var limit = 1047 - 16 - 14;               // A4 인쇄 가능 높이(277mm) - 위아래 여백 - 안전 여백
-                        var w = (box.className.indexOf('photo-n4') >= 0) ? 78 : 100;
-                        for (; w > 40; w -= 4) {
-                            box.style.width = w + '%'; box.style.margin = '0 auto';
-                            if (sr.getBoundingClientRect().bottom + (window.pageYOffset || 0) <= limit) break;
+                        var GAP = 8;
+                        var figs = Array.prototype.slice.call(box.querySelectorAll('figure'));
+                        figs.sort(function(x, y) { return (+x.getAttribute('data-i')) - (+y.getAttribute('data-i')); });
+                        var items = figs.map(function(fg) {
+                            var im = fg.querySelector('img');
+                            var a = (im.naturalWidth > 0 && im.naturalHeight > 0) ? im.naturalWidth / im.naturalHeight : 4 / 3;
+                            return { fig: fg, img: im, a: a, p: a < 1 ? 0 : 1, i: +fg.getAttribute('data-i') };
+                        });
+                        var ordered = items.slice().sort(function(x, y) { return (x.p - y.p) || (x.i - y.i); });   // 세로 먼저, 가로 나중
+                        var n = ordered.length;
+                        // 줄 나누기 후보(연속 구간, 최대 3줄)
+                        var parts = [];
+                        (function rec(k, cur) {
+                            if (k === n) { parts.push(cur.slice()); return; }
+                            if (cur.length >= 3) return;
+                            for (var c = 1; c <= n - k; c++) { cur.push(c); rec(k + c, cur); cur.pop(); }
+                        })(0, []);
+                        box.style.display = 'none';
+                        var base = sr.getBoundingClientRect().bottom + (window.pageYOffset || 0);   // 사진 없이 요청서가 차지하는 끝 위치
+                        box.style.display = 'block'; box.style.width = '100%'; box.style.margin = '0';
+                        var W = box.clientWidth;
+                        var fc = box.querySelector('figcaption');
+                        var CAP = (fc ? fc.getBoundingClientRect().height : 16) + 3;
+                        function plan(H) {
+                            var best = null;
+                            for (var pi = 0; pi < parts.length; pi++) {
+                                var p = parts[pi], idx = 0, rows = [], hs = [], sum = 0;
+                                for (var r = 0; r < p.length; r++) {
+                                    var sa = 0; for (var q = idx; q < idx + p[r]; q++) sa += ordered[q].a;
+                                    var h = (W - GAP * (p[r] - 1)) / sa;
+                                    rows.push([idx, idx + p[r]]); hs.push(h); sum += h; idx += p[r];
+                                }
+                                var fixed = CAP * rows.length + GAP * (rows.length - 1);
+                                if (sum + fixed > H) {   // 넘치면 줄 높이 상한 c를 이분 탐색(한 줄만 유독 커지지 않게 줄 높이를 비슷하게 맞춤)
+                                    var lo = 0, hi = Math.max.apply(null, hs);
+                                    for (var bs = 0; bs < 30; bs++) {
+                                        var mid = (lo + hi) / 2, tot = fixed;
+                                        for (var t0 = 0; t0 < hs.length; t0++) tot += Math.min(hs[t0], mid);
+                                        if (tot <= H) lo = mid; else hi = mid;
+                                    }
+                                    for (var t = 0; t < hs.length; t++) hs[t] = Math.min(hs[t], lo);
+                                }
+                                var area = 0;
+                                for (var r2 = 0; r2 < rows.length; r2++) for (var q2 = rows[r2][0]; q2 < rows[r2][1]; q2++) area += ordered[q2].a * hs[r2] * hs[r2];
+                                if (!best || area > best.area) best = { area: area, rows: rows, hs: hs };
+                            }
+                            return best;
                         }
-                        if (w < 40) { w = 40; box.style.width = w + '%'; }
+                        function apply(pl) {
+                            var old = box.querySelectorAll('.photo-row'), frag = [];
+                            pl.rows.forEach(function(rg, ri) {
+                                var row = document.createElement('div'); row.className = 'photo-row';
+                                row.style.marginBottom = (ri < pl.rows.length - 1 ? GAP : 0) + 'px';
+                                for (var q = rg[0]; q < rg[1]; q++) {
+                                    var it = ordered[q], h = pl.hs[ri], wpx = h * it.a;
+                                    it.img.style.height = Math.floor(h) + 'px'; it.img.style.width = Math.floor(wpx) + 'px';
+                                    it.fig.style.width = Math.floor(wpx) + 'px';
+                                    row.appendChild(it.fig);
+                                }
+                                frag.push(row);
+                            });
+                            for (var o = 0; o < old.length; o++) if (old[o].parentNode) old[o].parentNode.removeChild(old[o]);
+                            frag.forEach(function(rw) { box.appendChild(rw); });
+                        }
+                        var H = Math.max(120, limit - base);
+                        for (var tries = 0; tries < 25; tries++) {
+                            apply(plan(H));
+                            if (sr.getBoundingClientRect().bottom + (window.pageYOffset || 0) <= limit || H <= 120) break;
+                            H -= 10;
+                        }
                         for (var j = 0; j < hidden.length; j++) hidden[j].style.display = oldDisp[j];
                         if (oldStyle === null) body.removeAttribute('style'); else body.setAttribute('style', oldStyle);
                     };
                     window.__photosReady = function(failCount) {
-                        window.__photoPending = false;
-                        var b = document.getElementById('btn-print'); if (b) b.disabled = false;
-                        var st = document.getElementById('photo-status');
-                        if (st) st.textContent = failCount ? ('사진 ' + failCount + '장을 불러오지 못했습니다') : '';
-                        window.fitPhotos();
+                        var imgs = Array.prototype.slice.call(document.querySelectorAll('#photo-box img'));
+                        var left = imgs.length, finished = false;
+                        function finish() {
+                            if (finished) return; finished = true;
+                            window.__photoPending = false;
+                            var b = document.getElementById('btn-print'); if (b) b.disabled = false;
+                            var st = document.getElementById('photo-status');
+                            if (st) st.textContent = failCount ? ('사진 ' + failCount + '장을 불러오지 못했습니다') : '';
+                            window.fitPhotos();
+                        }
+                        function one() { if (--left <= 0) finish(); }
+                        if (!left) { finish(); return; }
+                        imgs.forEach(function(im) {
+                            if (im.complete && im.naturalWidth > 0) one();
+                            else { im.addEventListener('load', one); im.addEventListener('error', one); }
+                        });
+                        setTimeout(finish, 6000);   // 안전장치
                     };
                     window.doPrint = function() {
                         if (!isOn('chk-request') && !isOn('chk-proposal')) { alert('출력할 서식을 하나 이상 선택해 주세요.'); return; }
