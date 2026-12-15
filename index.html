@@ -7867,8 +7867,8 @@ const AUTH = (function () {
 
         captureVendorRowsFromDom();
         const validRows = currentVendorRows.filter(r => r.vendor && r.vendor.trim());
-        if (validRows.length === 0) {
-            alert('업체별 항목을 최소 1건 입력해 주세요 (거래처는 필수입니다).');
+        if (currentVendorRows.some(r => !String(r.vendor || '').trim() && (Number(r.cost) || r.reason))) {
+            alert('거래처가 비어 있는 업체 항목이 있습니다. 거래처를 입력해 주세요.');
             return;
         }
 
@@ -7892,7 +7892,7 @@ const AUTH = (function () {
         const payload = Object.assign(
             buildRepairSnapshotPayload(item),
             procFields,
-            buildRepairVendorPayloadFields(validRows),
+            validRows.length ? buildRepairVendorPayloadFields(validRows) : {},
             {
                 repairPlan: planEl ? planEl.value.trim() : (item.repairPlan || ''),
                 deptOpinion: opinionEl ? opinionEl.value.trim() : (item.deptOpinion || '')
@@ -8866,6 +8866,26 @@ ${completePhotoThumbsHtml(item)}
             }
             payload.completePhotos = completePhotos;
         }
+
+        // v18_11: 부품발주 외의 단계에서도 화면에 있는 품의서 입력값을 함께 저장
+        if (newStatus !== '부품발주' && document.getElementById('repair-plan-text')) {
+            captureVendorRowsFromDom();
+            if (currentVendorRows.some(r => !String(r.vendor || '').trim() && (Number(r.cost) || r.reason))) {
+                alert('거래처가 비어 있는 업체 항목이 있습니다. 거래처를 입력해 주세요.');
+                return;
+            }
+            const rows = currentVendorRows.filter(r => r.vendor && r.vendor.trim());
+            payload.repairPlan = document.getElementById('repair-plan-text').value.trim();
+            const op = document.getElementById('repair-dept-opinion');
+            if (op) payload.deptOpinion = op.value.trim();
+            if (rows.length) Object.assign(payload, buildRepairVendorPayloadFields(rows));
+        }
+        // v18_11: 이번에 바꾸지 않는 칸은 기존 값을 그대로 보내, 처리할 때 지워지지 않게 함
+        const keepBase = buildRepairSnapshotPayload(item);
+        ['repairVendor', 'selectReason', 'estimatedCost', 'vendorItems'].forEach(k => {
+            if (item[k] !== undefined && item[k] !== '') keepBase[k] = item[k];
+        });
+        Object.keys(keepBase).forEach(k => { if (!(k in payload)) payload[k] = keepBase[k]; });
 
         // 저장 중 표시: 클릭한 버튼 및 함께 있는 다른 처리 버튼들을 잠시 비활성화
         const btnGroup = btnEl ? btnEl.parentElement : null;
